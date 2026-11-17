@@ -1,0 +1,11 @@
+# Replace this hostname with the exact host in QT_APP_ORIGIN.
+quant.example.com {
+	encode zstd gzip
+	header Referrer-Policy no-referrer
+	@local_admin path /api/shutdown /api/webhook-test
+	respond @local_admin 404
+	request_body {
+		max_size 24MB
+	}
+	reverse_proxy 127.0.0.1:3777
+}

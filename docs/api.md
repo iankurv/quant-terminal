@@ -2,14 +2,16 @@
 
 Everything the app does goes through a small HTTP API on your own computer, so your scripts can use it too: pull bars and quotes, run backtests with the quant checks, and set alerts that call your webhook. Working examples in Python and Rust are in [`examples/`](../examples).
 
-- **Address:** `http://127.0.0.1:3777` (or the port `npm start` printed). `PORT=4000 npm start` picks one.
-- **This computer only.** The server answers requests addressed to `localhost` or `127.0.0.1`.
-- **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing.
+- **Address:** use the exact `QT_APP_ORIGIN` (normally `http://localhost:3777`). Google mode checks the configured host, port and origin.
+- **Sessions:** Google mode requires a valid session cookie on private endpoints. `GET /api/auth/session` reports the signed-in user; `GET /api/health` is public. Follow [authentication setup](authentication.md) first.
+- **Writes:** every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1` and, in Google mode, `x-qt-user: <user.id>` from the initial session response. A mismatched identity is refused so an old browser tab cannot overwrite another account's data after sign-in changes. The identity header never grants access without a valid session cookie.
 - **JSON in and out.** Errors come back as `{ "error": "..." }` with a 4xx or 5xx status.
 - **Times** are Unix seconds (UTC). Symbols are `EXCHANGE:TICKER` like the app's search (`BINANCE:BTCUSDT`, `US:AAPL`, `FX:EURUSD`, `CME:NQ1!`), and plain tickers (`btc`, `aapl`) are resolved for you.
 - **Timeframes:** `1m`, `5m`, `15m`, `1h`, `4h`, `1D`, `1W`, `1M`, and custom ones like `7m`, `2h`, `3D`.
 
 The API reads data and runs research. Placing real orders isn't part of it; that's what PTQ is for (see Works with PTQ in the README).
+
+The Python/Rust examples assume explicit single-user local mode (`QT_AUTH_MODE=local`); that bypass is limited to this computer. In Google mode, system/PTQ controls and webhook tests require administrator access. Uploaded custom indicators execute in their owner's browser and are unavailable to standalone server backtests; built-in indicators work in both modes.
 
 ## Market data
 

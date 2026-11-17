@@ -10,6 +10,8 @@ import {
 import { parseTf, toCsv } from "../lib/series.js";
 import { initPanels } from "./panels.js";
 import { initSidebarResize } from "./sidebar.js";
+import { initAccount } from "./account.js";
+import { sessionUserId } from "./session-context.js";
 import { captureLayout, validateLayout, applyLayout } from "../lib/chart-layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,6 +43,7 @@ export class App {
   }
 
   async init() {
+    if (!await initAccount()) return;
     let state = {};
     try {
       state = await api.get("/api/state");
@@ -92,7 +95,6 @@ export class App {
     this.panels = initPanels(this);
     initSidebarResize(this);
     this.bindKeys();
-    this.showRibbon();
     this.listenAlerts();
     this.checkHealth();
     setInterval(() => this.checkHealth(), 60000);
@@ -111,6 +113,7 @@ export class App {
           .then((r) => {
             if (!r.watchlistsStale) return;
             Object.assign(this.state, { watchlists: r.watchlists, watchlistsRevision: r.watchlistsRevision, symbolNames: r.symbolNames });
+            if (r.defaultWatchlistsVersion) this.state.defaultWatchlistsVersion = r.defaultWatchlistsVersion;
             if (!this.state.watchlists[this.state.activeWatchlist]) this.state.activeWatchlist = Object.keys(this.state.watchlists)[0];
             this.panels?.refreshWatchlists?.();
           })
@@ -150,7 +153,7 @@ export class App {
   }
   async importCustom(file, v = Date.now()) {
     try {
-      const mod = await import(`/custom/${encodeURIComponent(file)}?v=${v}`);
+      const mod = await import(`/custom/${encodeURIComponent(file)}?v=${v}&account=${encodeURIComponent(sessionUserId() || "")}`);
       return registerIndicator({
         ...mod.default,
         id: `custom:${file.replace(/\.js$/, "")}`,
@@ -865,21 +868,6 @@ export class App {
     this.panels?.onReplayChange?.();
   }
 
-  // The Academy ribbon: hidden for a week after it's closed.
-  showRibbon() {
-    const el = $("#ribbon");
-    let hiddenUntil = 0;
-    try { hiddenUntil = Number(localStorage.getItem("qt-ribbon-hidden-until")) || 0; } catch { /* storage off */ }
-    if (Date.now() < hiddenUntil) return;
-    el.classList.remove("hidden");
-    document.body.classList.add("has-ribbon");
-    el.querySelector(".ribbon-x").onclick = () => {
-      el.classList.add("hidden");
-      document.body.classList.remove("has-ribbon");
-      try { localStorage.setItem("qt-ribbon-hidden-until", String(Date.now() + 7 * 86400e3)); } catch { /* storage off */ }
-    };
-  }
-
   // ---------- prices, alerts, status ----------
   onPrice(symbol, price) {
     this.prices[symbol] = price;
@@ -887,7 +875,7 @@ export class App {
   }
 
   listenAlerts() {
-    const es = new EventSource("/api/events");
+    const es = new EventSource(`/api/events?account=${encodeURIComponent(sessionUserId() || "")}`);
     es.addEventListener("alert", (m) => {
       const e = JSON.parse(m.data);
       this.toast(`<b>Alert</b><br>${esc(e.text)}`, "alert", 12000);

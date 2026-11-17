@@ -1,6 +1,6 @@
 # Quant Terminal
 
-A free trading terminal that runs on your own computer: charts, 87 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
+A free trading terminal that runs on your own computer: charts, 87 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. This version adds Google accounts with private workspaces and an administrator dashboard.
 
 It's one small Node.js app with no dependencies. Your watchlists, drawings, alerts and paper account are plain files in the `data` folder, on your machine.
 
@@ -23,6 +23,10 @@ npm start
 ```
 
 There's no `npm install` step. Next time, double-click `start.command` (Mac), `start.bat` (Windows) or run `./start.sh` (Linux).
+
+Before using multiple accounts, copy `.env.example` to `.env` and follow [Google sign-in setup](docs/authentication.md). The portal shows a setup screen until Google OAuth credentials are configured. Layouts, custom indicators, watchlists and other saved data belong to each signed-in user. The configured administrator manages accounts from **Account → Administration**. Your existing single-user workspace is copied only to the designated owner's account after verified sign-in.
+
+For hosted use, see the [deployment plan for 20–30 concurrent users](docs/deployment-plan.md), including free-tier limits, required preparation, data migration and performance acceptance tests.
 
 ## What's in it
 

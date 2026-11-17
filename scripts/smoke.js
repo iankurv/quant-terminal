@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = String(3700 + Math.floor(Math.random() * 90));
-const child = spawn(process.execPath, [path.join(root, 'server.js')], { env: { ...process.env, PORT: port, QT_DATA_DIR: path.join(root, 'data', 'smoke') }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, [path.join(root, 'server.js')], { env: { ...process.env, QT_AUTH_MODE: "local", PORT: port, QT_DATA_DIR: path.join(root, 'data', 'smoke') }, stdio: ['ignore', 'pipe', 'pipe'] });
 let out = '';
 child.stdout.on('data', (d) => { out += d; });
 child.stderr.on('data', (d) => { out += d; });

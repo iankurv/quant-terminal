@@ -1,4 +1,5 @@
 // Side panel (watchlist, alerts, calendar) and bottom panel (tester, screener, heatmap, paper, editor).
+import { sessionHeaders } from "./session-context.js";
 import {
   api,
   download,
@@ -21,6 +22,7 @@ import {
   magnifierTf,
 } from "../lib/backtest.js";
 import { parseTf } from "../lib/series.js";
+import { validateCustomSource } from "./indicator-validation.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const LW = window.LightweightCharts;
@@ -773,7 +775,7 @@ export function initPanels(app) {
         app.toast(`Reading ${f.name}…`);
         const res = await fetch(`/api/import/${impKind}?name=${encodeURIComponent(f.name)}`, {
           method: "POST",
-          headers: { "x-qt": "1", "Content-Type": "text/csv" },
+          headers: { "x-qt": "1", "Content-Type": "text/csv", ...sessionHeaders() },
           body: await f.text(),
         });
         const r = await res.json();
@@ -1643,7 +1645,7 @@ export function initPanels(app) {
     }
     bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew">New indicator</button></div>
       <h4>Your indicators</h4><div id="edList">${edListHtml(list)}</div>
-      <p class="hint-text">Each indicator is a small JavaScript file in the app's <code>custom</code> folder, in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). Each one is checked before it's saved. You can also ask your AI agent: "add an indicator to Quant Terminal that…" and it will write the file for you.</p></div>
+      <p class="hint-text">Each indicator is a JavaScript module in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). It is checked in your browser before saving. You can also ask your AI agent: "add an indicator to Quant Terminal that…" and it will write the file for you.</p></div>
       <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1"><button class="btn" id="edSave">Save</button><button class="btn primary" id="edSaveAdd">Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px"></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
     const code = $("#edCode");
     code.value = TEMPLATE;
@@ -1662,14 +1664,11 @@ export function initPanels(app) {
     const save = async (add) => {
       $("#edErr").textContent = "";
       const name = $("#edName").value.trim() || "indicator";
-      let src = code.value;
+      const src = code.value;
       try {
+        const preview = await validateCustomSource(src);
         const r = await api.post("/api/custom", { name, code: src });
-        const def = await app.importCustom(r.file);
-        if (!def)
-          throw new Error(
-            "Saved, but the browser could not load it. Check the code.",
-          );
+        const def = registerIndicator({ ...preview, id: r.id });
         app.toast(`Saved ${r.file}`);
         if (add) app.active.addIndicator(def.id);
         else app.panes.forEach((p) => p.render(false));
@@ -1687,7 +1686,7 @@ export function initPanels(app) {
       const file = btn.closest("[data-file]").dataset.file;
       if (btn.dataset.act === "open") {
         code.value = await (
-          await fetch(`/custom/${encodeURIComponent(file)}?v=${Date.now()}`)
+          await fetch(`/custom/${encodeURIComponent(file)}?v=${Date.now()}`, { headers: sessionHeaders() })
         ).text();
         $("#edName").value = file.replace(/\.js$/, "").replace(/-/g, " ");
         edFile = file;

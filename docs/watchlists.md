@@ -2,6 +2,8 @@
 
 The seven existing watchlists contain a snapshot of public US, NSE and BSE listings. Existing symbols and their order are preserved; new symbols are appended alphabetically. Repeated symbols within a list are removed. A symbol can appear in both an ETF list and a sector list.
 
+Every account starts with its own copy of the market watchlists and stock lists currently configured for the installation owner. These defaults are also added once to accounts that already exist. Existing personal lists, extra symbols, favorites and other saved work are preserved. Use **+ List** to create your own watchlists; editing a list or starring a stock affects only your account. Later owner edits do not automatically replace anyone's lists.
+
 - **US Stocks**: non-test Nasdaq Trader listings outside the ETF, warrant, right and debt categories. Share classes and preferred stock symbols use Yahoo-compatible notation.
 - **US ETFs**: all non-test ETF-flagged listings in the two Nasdaq Trader directories.
 - **NSE Stocks**: NSE main-board and SME equity directories.
@@ -16,7 +18,9 @@ Drag the vertical divider beside the watchlist left or right to resize the sideb
 
 The **↑ / ↓ stock buttons** change the active chart to the previous or next symbol in the filtered list and automatically cross page boundaries. You can also Tab into the stock list (or click a stock) and press **Up / Down**. Navigation stops at the first and last matching symbol. Search fields, dropdowns and removal buttons keep their normal keyboard behavior. If the chart's symbol is outside the filtered list, either stock button starts at the first symbol on the displayed page.
 
-Click **☆** beside a stock, ETF or index to favorite it, or **★** to undo. Favorites are saved globally by symbol and move to the top of every watchlist that already contains them. Starring returns to page one without changing the chart. Matching favorites always fit on page one, which expands if you have more than 25 favorites; later pages still contain up to 25 other entries. Filters and arrow navigation follow the same favorite-first order. Unstarring restores the symbol's original list order; removing a symbol from a list does not erase its favorite preference in other lists.
+Click **☆** beside a stock, ETF or index to favorite it, or **★** to undo. Favorites are saved per user and move to the top of every watchlist in that user's account that already contains them. Starring returns to page one without changing the chart. Matching favorites always fit on page one, which expands if you have more than 25 favorites; later pages still contain up to 25 other entries. Filters and arrow navigation follow the same favorite-first order. Unstarring restores the symbol's original list order; removing a symbol from a list does not erase its favorite preference in other lists. The owner's favorites are not included in the defaults.
+
+The fixed default-list snapshot is stored in `data/default-watchlists.json`. It contains only watchlist names, symbols and their display names. Each user's copies and personal favorites remain in that user's `state.json`; saved layouts, chart settings and indicators are not shared by this snapshot. An older open tab cannot overwrite the newly installed defaults, and any additional personal lists or symbols from that tab are retained.
 
 This is a listing snapshot, not an automatically synchronized directory. Source coverage and Yahoo index lookup limits mean it cannot guarantee every possible instrument or public chart history for every listing. Prices retain their provider's existing delays. The latest import's source URLs, names, counts and exclusions are recorded in `data/watchlist-catalog-2026-10-28.json`; the saved layout is backed up before installation.
 

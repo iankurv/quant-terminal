@@ -1,3 +1,4 @@
+process.env.QT_AUTH_MODE = "local";
 // PTQ connector: translation to PTQ's composer format, and the server routes against a fake PTQ.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';

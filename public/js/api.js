@@ -1,11 +1,12 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
+import { sessionHeaders } from "./session-context.js";
 async function req(method, url, body) {
   const res = await fetch(url, {
     method,
     headers:
       body !== undefined
-        ? { "Content-Type": "application/json", "x-qt": "1" }
-        : { "x-qt": "1" },
+        ? { "Content-Type": "application/json", "x-qt": "1", ...sessionHeaders() }
+        : { "x-qt": "1", ...sessionHeaders() },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -15,6 +16,8 @@ async function req(method, url, body) {
   } catch {
     data = text;
   }
+  if (res.status === 401 && typeof window !== "undefined" && typeof CustomEvent !== "undefined")
+    window.dispatchEvent(new CustomEvent("qt:session-expired"));
   if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
   return data;
 }

@@ -1,3 +1,4 @@
+process.env.QT_AUTH_MODE = "local";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

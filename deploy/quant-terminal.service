@@ -1,0 +1,25 @@
+[Unit]
+Description=Quant Terminal
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=quant-terminal
+Group=quant-terminal
+WorkingDirectory=/opt/quant-terminal/current
+EnvironmentFile=/etc/quant-terminal/production.env
+ExecStartPre=/usr/local/bin/node -e "const invited = process.env.QT_ALLOWED_EMAILS?.split(',').some(email => email.trim()); if (!invited && process.env.QT_OPEN_REGISTRATION !== '1') throw new Error('Set QT_ALLOWED_EMAILS or explicitly enable QT_OPEN_REGISTRATION=1')"
+ExecStart=/usr/bin/env HOST=127.0.0.1 PORT=3777 QT_AUTH_MODE=google QT_DATA_DIR=/var/lib/quant-terminal /usr/local/bin/node /opt/quant-terminal/current/server.js
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+StateDirectory=quant-terminal
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

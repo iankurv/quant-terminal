@@ -2,6 +2,7 @@
 // Start Quant Terminal in the background and open your browser. It keeps running after this
 // terminal closes. If it's already running, this just opens the browser.
 //   node scripts/launch.js            node scripts/launch.js --no-open
+import '../lib/config.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

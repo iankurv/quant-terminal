@@ -4,6 +4,7 @@
 //   node server.js --open     start and open your browser
 //   PORT=4000 node server.js  pick a port
 
+import "./lib/config.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,6 +25,10 @@ import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
 import { validateLayout } from "./public/lib/chart-layouts.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
+import { createAuth } from "./lib/auth.js";
+import { createUserCustomStore } from "./lib/user-custom.js";
+import { initializeUserStorage } from "./lib/user-storage.js";
+import { ensureDefaultWatchlists, mergeWatchlists } from "./lib/default-watchlists.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
@@ -33,6 +38,8 @@ const VERSION = JSON.parse(
 ).version;
 const HOST = process.env.HOST || "127.0.0.1";
 const START_PORT = Number(process.env.PORT) || 3777;
+const AUTH = createAuth();
+const userCustom = createUserCustomStore();
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -100,6 +107,7 @@ function allowed(req) {
     .replace(/:\d+$/, "")
     .replace(/^\[|\]$/g, "");
   const okHosts = new Set(["localhost", "127.0.0.1", "::1", ...lanAddresses()]);
+  if (process.env.QT_APP_ORIGIN) okHosts.add(new URL(process.env.QT_APP_ORIGIN).hostname);
   if (!okHosts.has(host)) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {
     if (req.headers["x-qt"] !== "1") return false;
@@ -177,14 +185,18 @@ async function loadCustom(file) {
 }
 
 // ---------- server-sent events (alerts pop up in the browser) ----------
-const clients = new Set();
-function broadcast(type, payload) {
+const clients = new Map();
+function broadcast(type, payload, userId) {
   const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of clients) res.write(msg);
+  for (const [res, client] of clients)
+    if (client.userId === userId && (client.auth.isLocal || client.auth.currentUser(client.req)?.id === userId)) res.write(msg);
 }
-alerts.onFire((e) => broadcast("alert", e));
+alerts.onFire((e, userId) => broadcast("alert", e, userId));
 setInterval(() => {
-  for (const res of clients) res.write(": keep-alive\n\n");
+  for (const [res, client] of clients) {
+    if (!client.auth.isLocal && client.auth.currentUser(client.req)?.id !== client.userId) { res.end(); clients.delete(res); }
+    else res.write(": keep-alive\n\n");
+  }
 }, 25000).unref();
 
 async function mapLimit(items, n, fn) {
@@ -202,7 +214,41 @@ async function mapLimit(items, n, fn) {
 }
 
 // ---------- routes ----------
-async function handle(req, res) {
+async function handle(req, res, auth = AUTH) {
+  if (!allowed(req)) return send(res, 403, { error: "Request origin is not allowed" });
+  try {
+    const url = new URL(req.url, auth.origin);
+    let pathname;
+    try { pathname = decodeURIComponent(url.pathname); } catch { throw httpError(400, "Bad URL"); }
+    if (auth.isLocal && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress)) throw httpError(403, "Local mode is only available on this computer");
+    if (!auth.isLocal && (pathname === "/api/auth/logout" || pathname.startsWith("/api/admin/")) && (!["GET", "HEAD"].includes(req.method) || req.headers["x-qt-user"])) {
+      const account = auth.requireUser(req);
+      if (req.headers["x-qt-user"] !== account.id) throw httpError(401, "Your account changed. Reload the page before making changes.");
+    }
+    if (await auth.handle(req, res, pathname, url.searchParams)) return;
+    if (pathname === "/api/health") return handlePrivate(req, res, auth, auth.currentUser(req));
+    if (!pathname.startsWith("/api/") && !pathname.startsWith("/custom/")) return handlePrivate(req, res, auth, null);
+    if (!auth.isLocal && ((req.headers.host || "").toLowerCase() !== new URL(auth.origin).host.toLowerCase() || req.headers.origin && req.headers.origin !== auth.origin))
+      throw httpError(403, `Open the app at ${auth.origin}`);
+    const user = auth.requireUser(req);
+    const writing = !["GET", "HEAD"].includes(req.method);
+    const expectedUser = req.headers["x-qt-user"];
+    if (!auth.isLocal && ((writing && expectedUser !== user.id) || (expectedUser && expectedUser !== user.id) || (url.searchParams.has("account") && url.searchParams.get("account") !== user.id)))
+      throw httpError(401, "Your account changed. Reload the page before continuing.");
+    if (pathname.startsWith("/api/ptq/") || pathname === "/api/shutdown" || pathname === "/api/webhook-test") auth.requireAdmin(req);
+    if (auth.isLocal) return handlePrivate(req, res, auth, user);
+    initializeUserStorage(user, { customDirectory: CUSTOM });
+    return await store.withUser(user.id, () => handlePrivate(req, res, auth, user));
+  } catch (error) {
+    if (req.url.split("?")[0] === "/api/auth/callback") {
+      const reason = ["not_invited", "disabled", "expired", "cancelled", "provider"].includes(error.authReason) ? error.authReason : "1";
+      return send(res, 303, "", { Location: `/?auth_error=${reason}`, "Referrer-Policy": "no-referrer" });
+    }
+    return send(res, error.status || 500, { error: error.message });
+  }
+}
+
+async function handlePrivate(req, res, auth, user) {
   if (!allowed(req))
     return send(
       res,
@@ -221,23 +267,33 @@ async function handle(req, res) {
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
       return serveStatic(res, PUBLIC, "index.html");
-    if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
+    if (p === "/docs/authentication.md") return serveStatic(res, path.join(ROOT, "docs"), "authentication.md");
+    if (p.startsWith("/custom/")) {
+      if (auth.isLocal) return serveStatic(res, CUSTOM, p.slice(8));
+      try { return send(res, 200, userCustom.readUserCustom(user.id, p.slice(8)), { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "private, no-store", Vary: "Cookie" }); }
+      catch (error) { return send(res, error.status || 404, { error: error.message }); }
+    }
     return serveStatic(res, PUBLIC, p.slice(1));
   }
 
   try {
     if (p === "/api/health") {
+      if (!auth.isLocal && auth.origin.startsWith("https://")) {
+        const providers = Object.fromEntries(Object.entries(data.health).map(([name, value]) => [name, { ok: !!value.ok }]));
+        return send(res, 200, { ok: true, app: "quant-terminal", version: VERSION, ...(user ? { providers } : {}) });
+      }
       return send(res, 200, {
         ok: true,
         app: "quant-terminal",
         root: ROOT,
+        pid: process.pid,
         version: VERSION,
         node: process.version,
         platform: process.platform,
         providers: data.health,
         feeds: feeds.configured(),
         yahoo: data.yahooAvailable() ? "available" : "rate limited",
-        alerts: alerts.list().filter((a) => a.active).length,
+        alerts: auth.isLocal ? alerts.list().filter((a) => a.active).length : 0,
       });
     }
     if (p === "/api/probe") return send(res, 200, await data.probeAll());
@@ -358,6 +414,10 @@ async function handle(req, res) {
       const name = imports.cleanName(q.name);
       const sig = imports.parseSignals(await readText(req, 100e6));
       const file = `signal-${name.toLowerCase()}.js`;
+      if (!auth.isLocal) {
+        const saved = await userCustom.saveUserCustom(user.id, { name: `signal-${name.toLowerCase()}`, code: imports.signalIndicatorSource(name, sig, q.name) });
+        return send(res, 200, { ...saved, name, rows: sig.rows, changes: sig.changes.length, from: sig.from, to: sig.to, strategy: imports.signalStrategy(saved.id) });
+      }
       const full = path.join(CUSTOM, file);
       fs.mkdirSync(CUSTOM, { recursive: true });
       const before = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
@@ -418,6 +478,7 @@ async function handle(req, res) {
       throw httpError(405, "Method not allowed");
     }
     if (p === "/api/state") {
+      if (!auth.isLocal) ensureDefaultWatchlists(user);
       if (req.method === "GET") return send(res, 200, store.read("state", {}));
       if (req.method === "PUT") {
         const patch = await readBody(req, 20e6);
@@ -426,13 +487,15 @@ async function handle(req, res) {
         const next = { ...current, ...patch };
         // An open tab from before a catalog import must not replace that import on its next chart save.
         if (current.watchlistsRevision) next.watchlistsRevision = current.watchlistsRevision;
+        if (current.defaultWatchlistsVersion) next.defaultWatchlistsVersion = current.defaultWatchlistsVersion;
+        else delete next.defaultWatchlistsVersion;
         if (staleWatchlists) {
-          next.watchlists = current.watchlists;
-          next.symbolNames = current.symbolNames || {};
+          next.watchlists = current.defaultWatchlistsVersion ? mergeWatchlists(current.watchlists, patch.watchlists) : current.watchlists;
+          next.symbolNames = current.defaultWatchlistsVersion ? { ...patch.symbolNames, ...current.symbolNames } : current.symbolNames || {};
           if (!next.watchlists[next.activeWatchlist]) next.activeWatchlist = current.activeWatchlist;
         }
         store.write("state", next);
-        return send(res, 200, { ok: true, ...(staleWatchlists ? { watchlistsStale: true, watchlists: next.watchlists, watchlistsRevision: next.watchlistsRevision, symbolNames: next.symbolNames } : {}) });
+        return send(res, 200, { ok: true, ...(staleWatchlists ? { watchlistsStale: true, watchlists: next.watchlists, watchlistsRevision: next.watchlistsRevision, symbolNames: next.symbolNames, ...(next.defaultWatchlistsVersion ? { defaultWatchlistsVersion: next.defaultWatchlistsVersion } : {}) } : {}) });
       }
     }
     if (p === "/api/events") {
@@ -442,14 +505,17 @@ async function handle(req, res) {
         Connection: "keep-alive",
       });
       res.write("retry: 3000\n\n");
-      clients.add(res);
+      clients.set(res, { req, auth, userId: auth.isLocal ? null : user.id });
       req.on("close", () => clients.delete(res));
       return;
     }
     if (p === "/api/alerts") {
       if (req.method === "GET") return send(res, 200, alerts.list());
-      if (req.method === "POST")
-        return send(res, 200, alerts.add(await readBody(req)));
+      if (req.method === "POST") {
+        const body = await readBody(req);
+        if (!auth.isLocal && body.webhook) auth.requireAdmin(req);
+        return send(res, 200, alerts.add(body));
+      }
     }
     if (p === "/api/alerts/log") return send(res, 200, alerts.history());
     if (p === "/api/alerts/check" && req.method === "POST") {
@@ -462,8 +528,11 @@ async function handle(req, res) {
         alerts.remove(id);
         return send(res, 200, { ok: true });
       }
-      if (req.method === "PATCH")
-        return send(res, 200, alerts.update(id, await readBody(req)));
+      if (req.method === "PATCH") {
+        const body = await readBody(req);
+        if (!auth.isLocal && body.webhook) auth.requireAdmin(req);
+        return send(res, 200, alerts.update(id, body));
+      }
     }
     if (p === "/api/webhook-test" && req.method === "POST") {
       const { url: hook } = await readBody(req);
@@ -481,6 +550,11 @@ async function handle(req, res) {
       return send(res, 200, { ok: r.ok, status: r.status });
     }
     if (p === "/api/custom") {
+      if (!auth.isLocal) {
+        if (req.method === "GET") return send(res, 200, userCustom.listUserCustom(user.id));
+        if (req.method === "POST") return send(res, 200, await userCustom.saveUserCustom(user.id, await readBody(req, 300000)));
+        throw httpError(405, "Method not allowed");
+      }
       if (req.method === "GET") return send(res, 200, listCustom());
       if (req.method === "POST") {
         const { name, code } = await readBody(req);
@@ -510,6 +584,7 @@ async function handle(req, res) {
       }
     }
     if (p.startsWith("/api/custom/") && req.method === "DELETE") {
+      if (!auth.isLocal) return send(res, 200, userCustom.deleteUserCustom(user.id, p.slice(12)));
       const file = path.basename(p.slice(12));
       fs.rmSync(path.join(CUSTOM, file), { force: true });
       return send(res, 200, { ok: true });
@@ -559,32 +634,38 @@ function openBrowser(url) {
   }
 }
 
-export function start(port = START_PORT, tries = 20) {
+export function start(port = START_PORT, tries = 20, { auth = AUTH } = {}) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      handle(req, res).catch((e) => {
+      handle(req, res, auth).catch((e) => {
         if (!res.headersSent) send(res, 500, { error: e.message });
       });
     });
     server.once("error", (e) => {
-      if (e.code === "EADDRINUSE" && tries > 0)
-        resolve(start(port + 1, tries - 1));
+      if (e.code === "EADDRINUSE" && tries > 0 && auth.isLocal)
+        resolve(start(port + 1, tries - 1, { auth }));
       else reject(e);
     });
-    server.listen(port, HOST, () => resolve({ server, port }));
+    server.listen(port, HOST, () => resolve({ server, port: server.address().port }));
   });
 }
 
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+function isMainModule() {
+  if (import.meta.main !== undefined) return import.meta.main;
+  try {
+    return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+const isMain = isMainModule();
 const relaunched = isMain ? relaunchForProxy() : null;
 if (relaunched) process.exit(await relaunched);
 if (isMain) {
-  for (const c of listCustom()) await loadCustom(c.file);
+  if (AUTH.isLocal) for (const c of listCustom()) await loadCustom(c.file);
   const { port } = await start();
   const url = `http://localhost:${port}`;
-  alerts.start();
+  alerts.start(15000, AUTH.isLocal ? null : () => AUTH.activeUserIds().filter((id) => fs.existsSync(path.join(store.userDataDir(id), "account.json"))));
   console.log(
     `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,
   );

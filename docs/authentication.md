@@ -46,6 +46,14 @@ The authorization code flow uses PKCE, one-use state and nonce, and a matching b
 
 Uploaded custom indicator scripts are syntax checked by the server and run and semantically validated only in that user's browser. Server-side custom-indicator backtests are unavailable in Google mode. Built-in indicators remain available to the server's backtester.
 
+## Sharing indicators
+
+Administrators can open **Account → Administration → Indicator sharing**, choose any registered account as the source, select one of its saved indicators, and choose another active account as the recipient. This includes indicators created by administrators: their own account is selected initially and labeled **Your account (Administrator)**. Save a new indicator in the editor before sharing it; choose **Refresh sharing** if it was saved after opening this screen. Sharing sends a snapshot of the saved code. Pending shares survive restarts; source edits and deletion do not change a shared snapshot.
+
+The recipient opens **Account → Shared indicators**, selects **Review source**, and reads the source before choosing **Add a copy** under a name of their own. Only accept code from an author you trust: an accepted indicator runs in your browser with access to your workspace. Merely receiving or previewing a share does not execute it. An existing filename is never overwritten; choose a different name if one is already in use. Reload the chart after adding the copy, then use it from the indicator editor.
+
+Administrators can withdraw pending shares, and recipients can decline them. Accepted copies belong to the recipient: later withdrawal or changes to the original do not remove or update them. Sharing does not grant access to either account's other indicators, layouts, or personal data. It requires Google user accounts and is unavailable in single-user local mode. Include the per-user `indicator-shares/` folders when backing up `data/`.
+
 ## Authenticated API requests
 
 First read `GET /api/auth/session` with the session cookie. For subsequent private API requests, set `x-qt-user` to that response's `user.id`. Every private write, including logout and administrator actions, requires this header alongside `x-qt: 1` and the same-origin session cookie. A mismatched account ID is rejected on reads as well. This prevents an older tab from saving into another person's workspace after the browser's shared cookie changes.

@@ -246,6 +246,86 @@ test("same-named CSV imports and their parsed/resampled caches are isolated", as
   assert.equal((await json("/api/imports", owner)).length, 0);
 });
 
+test("administrators share immutable indicator snapshots which only the recipient can review and accept", async () => {
+  const source = "globalThis.__qtMultiUserScriptExecuted = true; export default { name: 'Shared RSI', calc() { return {}; } };";
+  const original = await json("/api/custom", alice, "POST", { name: "Share snapshot", code: source });
+  const adminScript = await json("/api/custom", owner, "POST", { name: "Admin sample", code: source });
+  const listing = await json(`/api/admin/indicators?ownerId=${alice.profile.id}`, owner);
+  assert(listing.indicators.some((entry) => entry.file === original.file));
+  assert(!JSON.stringify(listing).includes(source));
+  const { share } = await json("/api/admin/indicator-shares", owner, "POST", { ownerId: alice.profile.id, recipientId: bob.profile.id, file: original.file });
+  assert.equal(share.owner.email, alice.profile.email);
+  assert.equal(share.sharedBy.id, owner.profile.id);
+  assert.equal(share.recipient.id, bob.profile.id);
+  assert.equal(share.code, undefined);
+  assert.equal((await json("/api/admin/indicator-shares", owner)).shares.find((entry) => entry.id === share.id).code, undefined);
+  assert.equal((await json("/api/indicator-shares", bob)).shares.find((entry) => entry.id === share.id).code, undefined);
+  assert.equal((await json("/api/custom", bob)).some((entry) => entry.file === original.file), false);
+  for (const user of [alice, owner]) {
+    assert.equal((await request(`/api/indicator-shares/${share.id}`, user)).status, 404);
+    assert.equal((await request(`/api/indicator-shares/${share.id}/accept`, user, "POST", { name: "Stolen" })).status, 404);
+    assert.equal((await request(`/api/indicator-shares/${share.id}`, user, "DELETE")).status, 404);
+  }
+  await json("/api/custom", alice, "POST", { name: "Share snapshot", code: source.replace("Shared RSI", "Updated RSI") });
+  const received = await json(`/api/indicator-shares/${share.id}`, bob);
+  assert.equal(received.share.code, source);
+  assert.equal(globalThis.__qtMultiUserScriptExecuted, undefined);
+  const existing = await json("/api/custom", bob, "POST", { name: "My copy", code: "export default { name: 'Keep my work', calc() { return {}; } };" });
+  assert.equal((await request(`/api/indicator-shares/${share.id}/accept`, bob, "POST", { name: "My copy" })).status, 409);
+  assert.match(await (await request(`/custom/${existing.file}`, bob)).text(), /Keep my work/);
+  assert.equal((await json(`/api/indicator-shares/${share.id}`, bob)).share.code, source);
+  const imported = await json(`/api/indicator-shares/${share.id}/accept`, bob, "POST", { name: "Imported RSI" });
+  assert.equal(await (await request(`/custom/${imported.file}`, bob)).text(), source);
+  assert.equal((await request(`/custom/${imported.file}`, alice)).status, 404);
+  assert.equal((await request(`/api/indicator-shares/${share.id}`, bob)).status, 404);
+  assert.equal(globalThis.__qtMultiUserScriptExecuted, undefined);
+  await json(`/api/custom/${original.file}`, alice, "DELETE");
+  assert.equal(await (await request(`/custom/${imported.file}`, bob)).text(), source);
+
+  assert((await json(`/api/admin/indicators?ownerId=${owner.profile.id}`, owner)).indicators.some((entry) => entry.file === adminScript.file));
+  const adminInput = { ownerId: owner.profile.id, recipientId: alice.profile.id, file: adminScript.file };
+  const adminShare = await json("/api/admin/indicator-shares", owner, "POST", adminInput);
+  assert.equal((await json(`/api/indicator-shares/${adminShare.share.id}`, alice)).share.owner.id, owner.profile.id);
+  const adminCopy = await json(`/api/indicator-shares/${adminShare.share.id}/accept`, alice, "POST", { name: "RSI from administrator" });
+  assert.equal(await (await request(`/custom/${adminCopy.file}`, alice)).text(), source);
+  assert.equal(await (await request(`/custom/${adminScript.file}`, owner)).text(), source);
+  assert.equal(globalThis.__qtMultiUserScriptExecuted, undefined);
+  const withdrawn = await json("/api/admin/indicator-shares", owner, "POST", adminInput);
+  await json(`/api/admin/indicator-shares/${alice.profile.id}/${withdrawn.share.id}`, owner, "DELETE");
+  assert.equal((await request(`/api/indicator-shares/${withdrawn.share.id}/accept`, alice, "POST", { name: "Withdrawn copy" })).status, 404);
+  assert.equal((await request(`/custom/${adminCopy.file}`, alice)).status, 200);
+  assert.equal((await request(`/custom/${imported.file}`, bob)).status, 200);
+});
+
+test("indicator sharing enforces administrator, account, origin and request validation", async () => {
+  const saved = await json("/api/custom", owner, "POST", { name: "Share permission test", code: "export default { name: 'Sample', calc() { return {}; } };" });
+  const body = { ownerId: owner.profile.id, recipientId: bob.profile.id, file: saved.file };
+  for (const [route, method, value] of [
+    [`/api/admin/indicators?ownerId=${owner.profile.id}`, "GET"],
+    ["/api/admin/indicator-shares", "GET"],
+    ["/api/admin/indicator-shares", "POST", body],
+    [`/api/admin/indicator-shares/${bob.profile.id}/00000000-0000-0000-0000-000000000000`, "DELETE"],
+  ]) assert.equal((await request(route, alice, method, value)).status, 403, route);
+  assert.equal((await request("/api/admin/indicator-shares", null, "POST", body)).status, 401);
+  assert.equal((await request("/api/indicator-shares")).status, 401);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", body, { "x-qt": "" })).status, 403);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", body, { Origin: "https://attacker.example" })).status, 403);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", body, { "x-qt-user": alice.profile.id })).status, 401);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", { ...body, recipientId: "not-registered" })).status, 404);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", { ...body, recipientId: owner.profile.id })).status, 400);
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", { ...body, file: "../auth.json" })).status, 400);
+  assert.equal((await request(`/api/admin/indicators?ownerId=${owner.profile.id}`, owner, "POST", {})).status, 405);
+  const { share } = await json("/api/admin/indicator-shares", owner, "POST", body);
+  assert.equal((await request(`/api/indicator-shares/${share.id}/accept`, bob, "POST", { name: "Wrong account" }, { "x-qt-user": alice.profile.id })).status, 401);
+  assert.equal((await request(`/api/indicator-shares/${share.id}/accept`, bob, "POST", { name: "No header" }, { "x-qt": "" })).status, 403);
+  await json(`/api/indicator-shares/${share.id}`, bob, "DELETE");
+  assert.equal((await request(`/api/indicator-shares/${share.id}`, bob)).status, 404);
+  await json(`/api/admin/users/${bob.profile.id}`, owner, "PATCH", { disabled: true });
+  assert.equal((await request("/api/admin/indicator-shares", owner, "POST", body)).status, 400);
+  await json(`/api/admin/users/${bob.profile.id}`, owner, "PATCH", { disabled: false });
+  bob = await login("google-bob", "bob@example.com", "Bob");
+});
+
 test("alert lists, histories and live SSE deliveries stay with their account", async () => {
   const condition = { symbol: "BINANCE:BTCUSDT", tf: "1D", left: "close", op: ">", right: 1, trigger: "once" };
   const a = await json("/api/alerts", alice, "POST", { ...condition, message: "Alice private signal" });

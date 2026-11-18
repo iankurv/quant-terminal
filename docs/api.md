@@ -11,6 +11,23 @@ Everything the app does goes through a small HTTP API on your own computer, so y
 
 The API reads data and runs research. Placing real orders isn't part of it; that's what PTQ is for (see Works with PTQ in the README).
 
+## Sharing saved indicators
+
+Sharing requires Google mode. The administrator selects a saved source script and a registered active recipient. Shares are pending, immutable code snapshots; no shared code runs until the recipient explicitly adds a copy. All routes require a session, with the usual account and write headers described above.
+
+| Request | Does |
+|---|---|
+| `GET /api/admin/indicators?ownerId=<user.id>` | Administrator: lists the selected account's saved indicator filenames |
+| `GET /api/admin/indicator-shares` | Administrator: lists pending shares and participant details, without source code |
+| `POST /api/admin/indicator-shares` | Administrator: sends `{ ownerId, recipientId, file }`; returns `{ share }` |
+| `DELETE /api/admin/indicator-shares/<recipientId>/<shareId>` | Administrator: withdraws a pending share |
+| `GET /api/indicator-shares` | Lists only the signed-in user's pending shares, without source code |
+| `GET /api/indicator-shares/<shareId>` | Recipient: returns `{ share }`, including source code for review |
+| `POST /api/indicator-shares/<shareId>/accept` | Recipient: sends `{ name }` and saves an independent copy; returns `{ ok, file, id }`. A filename collision returns `409` and preserves the pending share and existing script |
+| `DELETE /api/indicator-shares/<shareId>` | Recipient: declines a pending share |
+
+Accepted copies stay in the recipient's own indicator library and cannot be withdrawn by the sender. They do not receive later source edits. A share ID never grants another account access by itself.
+
 The Python/Rust examples assume explicit single-user local mode (`QT_AUTH_MODE=local`); that bypass is limited to this computer. In Google mode, system/PTQ controls and webhook tests require administrator access. Uploaded custom indicators execute in their owner's browser and are unavailable to standalone server backtests; built-in indicators work in both modes.
 
 ## Market data

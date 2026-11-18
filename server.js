@@ -27,6 +27,7 @@ import { validateLayout } from "./public/lib/chart-layouts.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
 import { createAuth } from "./lib/auth.js";
 import { createUserCustomStore } from "./lib/user-custom.js";
+import { createIndicatorShareStore } from "./lib/indicator-shares.js";
 import { initializeUserStorage } from "./lib/user-storage.js";
 import { ensureDefaultWatchlists, mergeWatchlists } from "./lib/default-watchlists.js";
 
@@ -40,6 +41,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 const START_PORT = Number(process.env.PORT) || 3777;
 const AUTH = createAuth();
 const userCustom = createUserCustomStore();
+const indicatorShares = createIndicatorShareStore({ customStore: userCustom });
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -235,7 +237,7 @@ async function handle(req, res, auth = AUTH) {
     const expectedUser = req.headers["x-qt-user"];
     if (!auth.isLocal && ((writing && expectedUser !== user.id) || (expectedUser && expectedUser !== user.id) || (url.searchParams.has("account") && url.searchParams.get("account") !== user.id)))
       throw httpError(401, "Your account changed. Reload the page before continuing.");
-    if (pathname.startsWith("/api/ptq/") || pathname === "/api/shutdown" || pathname === "/api/webhook-test") auth.requireAdmin(req);
+    if (pathname.startsWith("/api/admin/") || pathname.startsWith("/api/ptq/") || pathname === "/api/shutdown" || pathname === "/api/webhook-test") auth.requireAdmin(req);
     if (auth.isLocal) return handlePrivate(req, res, auth, user);
     initializeUserStorage(user, { customDirectory: CUSTOM });
     return await store.withUser(user.id, () => handlePrivate(req, res, auth, user));
@@ -548,6 +550,53 @@ async function handlePrivate(req, res, auth, user) {
         signal: AbortSignal.timeout(10000),
       });
       return send(res, 200, { ok: r.ok, status: r.status });
+    }
+    if (p === "/api/admin/indicators" || p.startsWith("/api/admin/indicator-shares") || p.startsWith("/api/indicator-shares")) {
+      if (auth.isLocal) throw httpError(400, "Indicator sharing requires Google user accounts.");
+      const users = auth.registeredUsers();
+      const account = (id) => {
+        const found = users.find((entry) => entry.id === id);
+        if (!found) throw httpError(404, "User not found.");
+        return found;
+      };
+      const identity = (id) => { const entry = account(id); return { id: entry.id, name: entry.name, email: entry.email }; };
+      const describe = (share) => ({ ...share, owner: identity(share.ownerId), recipient: identity(share.recipientId), sharedBy: identity(share.sharedById) });
+      if (p === "/api/admin/indicators") {
+        if (req.method !== "GET") throw httpError(405, "Method not allowed");
+        const owner = account(q.ownerId);
+        initializeUserStorage(owner, { customDirectory: CUSTOM });
+        return send(res, 200, { indicators: userCustom.listUserCustom(owner.id) });
+      }
+      if (p === "/api/admin/indicator-shares") {
+        if (req.method === "GET") return send(res, 200, { shares: users.flatMap((entry) => indicatorShares.listShares(entry.id)).map(describe) });
+        if (req.method !== "POST") throw httpError(405, "Method not allowed");
+        const body = await readBody(req, 8192), owner = account(body.ownerId), recipient = account(body.recipientId);
+        if (!auth.activeUserIds().includes(recipient.id)) throw httpError(400, "Choose a recipient with active portal access.");
+        initializeUserStorage(owner, { customDirectory: CUSTOM });
+        const share = await indicatorShares.createShare({ ownerId: owner.id, recipientId: recipient.id, sharedById: user.id, file: body.file });
+        return send(res, 201, { share: describe(share) });
+      }
+      const withdrawal = /^\/api\/admin\/indicator-shares\/([^/]+)\/([^/]+)$/.exec(p);
+      if (withdrawal) {
+        if (req.method !== "DELETE") throw httpError(405, "Method not allowed");
+        account(withdrawal[1]);
+        return send(res, 200, indicatorShares.deleteShare(withdrawal[1], withdrawal[2]));
+      }
+      if (p === "/api/indicator-shares") {
+        if (req.method !== "GET") throw httpError(405, "Method not allowed");
+        return send(res, 200, { shares: indicatorShares.listShares(user.id).map(describe) });
+      }
+      const received = /^\/api\/indicator-shares\/([^/]+)(\/accept)?$/.exec(p);
+      if (received) {
+        if (received[2]) {
+          if (req.method !== "POST") throw httpError(405, "Method not allowed");
+          return send(res, 200, await indicatorShares.acceptShare(user.id, received[1], await readBody(req, 2048)));
+        }
+        if (req.method === "GET") return send(res, 200, { share: describe(indicatorShares.readShare(user.id, received[1])) });
+        if (req.method === "DELETE") return send(res, 200, indicatorShares.deleteShare(user.id, received[1]));
+        throw httpError(405, "Method not allowed");
+      }
+      throw httpError(404, "Not found");
     }
     if (p === "/api/custom") {
       if (!auth.isLocal) {

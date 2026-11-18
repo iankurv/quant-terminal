@@ -33,7 +33,7 @@ function fixture(t, session) {
     get childElementCount() { return this.children.filter((node) => node.tagName !== "#TEXT").length; }
     setAttribute(name, value) { this.attributes.set(name, String(value)); }
     getAttribute(name) { return this.attributes.get(name); }
-    focus() { document.activeElement = this; }
+    focus() { if (!this.disabled) document.activeElement = this; }
     showModal() { this.open = true; }
     close() { this.open = false; this.emit("close"); }
     querySelectorAll(selector) {
@@ -193,4 +193,161 @@ test("a failed session recheck clears the account context and blocks the private
   assert.equal(sessionUserId(), null);
   assert.equal(f.body.classList.contains("auth-locked"), true);
   assert.match(f.query("#accountMount").textContent, /could not be checked/);
+});
+
+test("administrators share a selected account's indicator and withdraw a pending share", async (t) => {
+  const f = fixture(t, signedIn());
+  await initAccount();
+  const reader = { id: "member/id", email: "reader@example.com", name: "Reader", role: "user", disabled: false };
+  const disabled = { ...reader, id: "disabled", email: "disabled@example.com", disabled: true };
+  let shares = [];
+  f.route(async (url, options) => {
+    if (url === "/api/admin/users") return { status: 200, data: { users: [admin, reader, disabled] } };
+    if (url.startsWith("/api/admin/indicators?")) return { status: 200, data: { indicators: [{ file: "rsi-drawdown.js" }] } };
+    if (options.method === "POST") {
+      shares = [{ ...JSON.parse(options.body), id: "share/id", owner: admin, recipient: reader, sharedBy: admin, createdAt: "2026-11-17T12:00:00Z" }];
+      return { status: 200, data: { share: shares[0] } };
+    }
+    if (options.method === "DELETE") shares = [];
+    return { status: 200, data: { shares } };
+  });
+  f.query(".account-button").emit("click");
+  findButton(f, "Administration").emit("click");
+  await settle();
+  findButton(f, "Indicator sharing").emit("click");
+  await settle();
+  const source = f.query(".account-share-owner"), indicator = f.query(".account-share-indicator"), recipient = f.query(".account-share-recipient");
+  assert.equal(source.value, admin.id);
+  assert(f.requests.some((request) => request.url === `/api/admin/indicators?ownerId=${encodeURIComponent(admin.id)}`));
+  assert.match(source.children.find((option) => option.value === admin.id).textContent, /Your account.*Administrator/);
+  assert.deepEqual(recipient.children.map((option) => option.value), ["", reader.id]);
+  assert.equal(findButton(f, "Share indicator").disabled, true);
+  indicator.value = "rsi-drawdown.js";
+  indicator.emit("change");
+  recipient.value = reader.id;
+  recipient.emit("change");
+  assert.equal(findButton(f, "Share indicator").disabled, false);
+  f.query(".account-share-form").emit("submit");
+  await settle();
+  const posted = f.requests.find((request) => request.options.method === "POST");
+  assert.equal(posted.url, "/api/admin/indicator-shares");
+  assert.deepEqual(JSON.parse(posted.options.body), { ownerId: admin.id, file: "rsi-drawdown.js", recipientId: reader.id });
+  assert.equal(posted.options.headers["x-qt-user"], admin.id);
+  assert.equal(posted.options.headers["x-qt"], "1");
+  assert.match(f.query(".account-status").textContent, /recipient can review/i);
+  assert.match(f.query(".account-share-card").textContent, /reader@example.com/);
+  findButton(f, "Withdraw").emit("click");
+  await settle();
+  assert.equal(f.requests.find((request) => request.options.method === "DELETE").url, "/api/admin/indicator-shares/member%2Fid/share%2Fid");
+  assert.match(f.query(".account-share-list").textContent, /No pending shares/);
+});
+
+test("source account changes clear an old selection and ignore a late response", async (t) => {
+  const f = fixture(t, signedIn());
+  await initAccount();
+  let finishReader;
+  f.route(async (url) => {
+    if (url === "/api/admin/users") return { status: 200, data: { users: [admin, { id: "reader", email: "reader@example.com" }] } };
+    if (url.endsWith("ownerId=reader")) return new Promise((resolve) => { finishReader = resolve; });
+    if (url.startsWith("/api/admin/indicators?")) return { status: 200, data: { indicators: [{ file: "owner-rsi.js" }] } };
+    return { status: 200, data: { shares: [] } };
+  });
+  f.query(".account-button").emit("click");
+  findButton(f, "Administration").emit("click");
+  await settle();
+  findButton(f, "Indicator sharing").emit("click");
+  await settle();
+  const owner = f.query(".account-share-owner"), indicator = f.query(".account-share-indicator");
+  indicator.value = "owner-rsi.js";
+  indicator.emit("change");
+  owner.value = "reader";
+  owner.emit("change");
+  assert.equal(indicator.value, "");
+  assert.equal(findButton(f, "Share indicator").disabled, true);
+  owner.value = admin.id;
+  owner.emit("change");
+  await settle();
+  finishReader({ status: 200, data: { indicators: [{ file: "reader-private.js" }] } });
+  await settle();
+  assert.deepEqual(indicator.children.map((option) => option.value), ["", "owner-rsi.js"]);
+  assert.equal(indicator.value, "");
+});
+
+test("recipients review source as text and choose a new name after a collision before adding a copy", async (t) => {
+  const member = { ...admin, id: "reader", role: "user", email: "reader@example.com" };
+  const f = fixture(t, signedIn(member));
+  await initAccount();
+  const code = "globalThis.__qtSharedSourceExecuted = true; export default {name:'<img src=x>',calc(){return {}}};";
+  const share = { id: "share/id", file: "rsi-drawdown.js", owner: { email: "author@example.com" }, sharedBy: admin, code };
+  let pending = [share], saved = false;
+  f.route(async (url, options) => {
+    if (options.method === "POST") {
+      if (JSON.parse(options.body).name === "rsi drawdown") return { status: 409, data: { error: "An indicator with this name already exists." } };
+      saved = true;
+      pending = [];
+      return { status: 200, data: { ok: true, file: "shared-drawdown.js", id: "custom:shared-drawdown" } };
+    }
+    return { status: 200, data: url === "/api/indicator-shares" ? { shares: pending } : { share } };
+  });
+  f.query(".account-button").emit("click");
+  assert.equal(findButton(f, "Administration"), undefined);
+  findButton(f, "Shared indicators").emit("click");
+  await settle();
+  assert.equal(f.query(".account-share-preview").hidden, true);
+  findButton(f, "Review source").emit("click");
+  await settle();
+  assert.equal(f.query(".account-share-source").value, code);
+  assert.equal(f.query(".account-share-source").readOnly, true);
+  assert.equal(f.query(".account-share-name").disabled, false);
+  assert.equal(document.activeElement, f.query(".account-share-name"));
+  assert.equal(globalThis.__qtSharedSourceExecuted, undefined);
+  assert.equal(f.all("img").length, 0);
+  assert.equal(f.requests.some((request) => request.options.method === "POST"), false);
+  assert.match(f.query(".account-share-preview").textContent, /author you trust/);
+  f.query(".account-share-form").emit("submit");
+  await settle();
+  assert.equal(saved, false);
+  assert.equal(f.query(".account-status").getAttribute("role"), "alert");
+  assert.match(f.query(".account-status").textContent, /already exists/);
+  assert.equal(f.query(".account-share-name").value, "rsi drawdown");
+  assert.equal(f.query(".account-share-preview").hidden, false);
+  f.query(".account-share-name").value = "Shared drawdown";
+  f.query(".account-share-form").emit("submit");
+  await settle();
+  const accepted = f.requests.filter((request) => request.options.method === "POST").at(-1);
+  assert.equal(accepted.url, "/api/indicator-shares/share%2Fid/accept");
+  assert.deepEqual(JSON.parse(accepted.options.body), { name: "Shared drawdown" });
+  assert.equal(accepted.options.headers["x-qt-user"], member.id);
+  assert.equal(saved, true);
+  assert.equal(f.query(".account-share-preview").hidden, true);
+  assert.match(f.query(".account-status").textContent, /Saved shared-drawdown.js/);
+  assert.equal(globalThis.__qtSharedSourceExecuted, undefined);
+  assert.equal(f.reloads(), 0);
+  findButton(f, "Reload chart").emit("click");
+  assert.equal(f.reloads(), 1);
+});
+
+test("recipient decline removes a pending offer and sharing is hidden in local mode", async (t) => {
+  const f = fixture(t, signedIn({ ...admin, role: "user" }));
+  await initAccount();
+  let shares = [{ id: "offer", file: "example.js" }];
+  f.route(async (url, options) => {
+    if (options.method === "DELETE") shares = [];
+    return { status: 200, data: { shares } };
+  });
+  f.query(".account-button").emit("click");
+  findButton(f, "Shared indicators").emit("click");
+  await settle();
+  findButton(f, "Decline").emit("click");
+  await settle();
+  assert.equal(f.requests.find((request) => request.options.method === "DELETE").url, "/api/indicator-shares/offer");
+  assert.match(f.query(".account-share-list").textContent, /No indicators have been shared/);
+  findButton(f, "Close").emit("click");
+  f.route(async () => ({ status: 200, data: { ...signedIn(), mode: "local" } }));
+  await initAccount();
+  f.all(".account-button").at(-1).emit("click");
+  assert.equal(findButton(f, "Shared indicators"), undefined);
+  findButton(f, "Administration").emit("click");
+  await settle();
+  assert.equal(findButton(f, "Indicator sharing"), undefined);
 });

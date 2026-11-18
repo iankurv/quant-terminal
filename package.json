@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node server.js --open",
     "serve": "node server.js",
-    "test": "node --test test/indicators.test.js test/reference.test.js test/providers.test.js test/feeds.test.js test/series.test.js test/backtest.test.js test/server.test.js test/imports.test.js test/ptq.test.js test/quant.test.js test/chart.test.js test/watchlist.test.js test/drawdown.test.js test/nse-bars.test.js test/chart-layouts.test.js test/layout-api.test.js test/layout-ui.test.js test/sidebar.test.js test/auth.test.js test/user-custom.test.js test/account.test.js test/indicator-validation.test.js test/multi-user.test.js test/user-storage.test.js test/default-watchlists.test.js",
+    "test": "node --test test/indicators.test.js test/reference.test.js test/providers.test.js test/feeds.test.js test/series.test.js test/backtest.test.js test/server.test.js test/imports.test.js test/ptq.test.js test/quant.test.js test/chart.test.js test/watchlist.test.js test/drawdown.test.js test/nse-bars.test.js test/chart-layouts.test.js test/layout-api.test.js test/layout-ui.test.js test/sidebar.test.js test/auth.test.js test/user-custom.test.js test/indicator-shares.test.js test/account.test.js test/indicator-validation.test.js test/multi-user.test.js test/user-storage.test.js test/default-watchlists.test.js",
     "test:live": "node --test test/live.test.js",
     "doctor": "node scripts/doctor.js",
     "compare": "node scripts/compare.js",

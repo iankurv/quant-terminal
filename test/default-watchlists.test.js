@@ -123,11 +123,45 @@ test("a seeded account can delete defaults and a later owner edit does not silen
   assert.deepEqual(f.read(later).watchlists, defaults.watchlists);
 });
 
-test("the installation owner's full state stays unchanged and receives no seeding marker", async () => {
-  const f = await fixture(), before = f.read(f.owner);
-  await f.ensure(f.owner);
-  assert.deepEqual(f.read(f.owner), before);
-  assert.equal(f.read(f.owner).defaultWatchlistsVersion, undefined);
+test("the owner receives the frozen defaults without losing personal lists or private workspace data", async () => {
+  const f = await fixture(), defaults = await f.getDefaultWatchlists(f.options);
+  const existing = {
+    ...f.source,
+    watchlists: { Main: ["US:OWNER_PRIVATE"], "US Stocks": ["US:TSLA"] },
+    symbolNames: { ...f.source.symbolNames, "US:AAPL": "My Apple label", "US:TSLA": "Tesla" },
+    favoriteSymbols: ["US:TSLA"], activeWatchlist: "Main",
+  };
+  f.put(f.owner, existing);
+  assert.equal(await f.ensure(f.owner), true);
+  const state = f.read(f.owner);
+  assert.deepEqual(state.watchlists["US Stocks"], ["US:AAPL", "US:MSFT", "US:TSLA"]);
+  assert.deepEqual(state.watchlists["Indian Sectors"], defaults.watchlists["Indian Sectors"]);
+  assert.deepEqual(state.watchlists.Main, existing.watchlists.Main);
+  for (const key of ["favoriteSymbols", "activeWatchlist", "panes", "drawings", "settings", "paper", "strategies", "layout", "ownerSecret"]) assert.deepEqual(state[key], existing[key], key);
+  assert.equal(state.symbolNames["US:AAPL"], "My Apple label");
+  assert.equal(state.symbolNames["US:OWNER_PRIVATE"], existing.symbolNames["US:OWNER_PRIVATE"]);
+  assert.equal(state.defaultWatchlistsVersion, defaults.version);
+  assert.equal(state.watchlistsRevision, `defaults:${defaults.version}`);
+  assert.deepEqual(await f.getDefaultWatchlists(f.options), defaults);
+  await f.ensure(f.user);
+  assert.deepEqual(f.read(f.user).watchlists, defaults.watchlists);
+  assert.equal(f.read(f.user).symbolNames["US:OWNER_PRIVATE"], undefined);
+  delete state.watchlists["Indian Sectors"];
+  f.put(f.owner, state);
+  assert.equal(await f.ensure(f.owner), false);
+  assert.deepEqual(f.read(f.owner), state);
+});
+
+test("the first owner read freezes the catalog and seeds its account only once", async () => {
+  const f = await fixture();
+  assert.equal(await f.ensure(f.owner), true);
+  const defaults = await f.getDefaultWatchlists(f.options), state = f.read(f.owner);
+  assert.deepEqual(defaults.watchlists, f.source.watchlists);
+  assert.deepEqual(state.watchlists, f.source.watchlists);
+  assert.equal(state.ownerSecret, f.source.ownerSecret);
+  assert.equal(state.defaultWatchlistsVersion, defaults.version);
+  assert.equal(await f.ensure(f.owner), false);
+  assert.deepEqual(f.read(f.owner), state);
 });
 
 test("without a configured owner, no legacy catalog or owner data is distributed", async () => {

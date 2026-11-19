@@ -2,7 +2,7 @@
 
 The seven existing watchlists contain a snapshot of public US, NSE and BSE listings. Existing symbols and their order are preserved; new symbols are appended alphabetically. Repeated symbols within a list are removed. A symbol can appear in both an ETF list and a sector list.
 
-Every account starts with its own copy of the market watchlists and stock lists currently configured for the installation owner. These defaults are also added once to accounts that already exist. Existing personal lists, extra symbols, favorites and other saved work are preserved. Use **+ List** to create your own watchlists; editing a list or starring a stock affects only your account. Later owner edits do not automatically replace anyone's lists.
+Every account, including the installation owner, starts with its own copy of the published market watchlists and stock lists. These defaults are also added once to accounts that already exist. Existing personal lists, extra symbols, favorites and other saved work are preserved. Use **+ List** to create your own watchlists; editing a list or starring a stock affects only your account. Later owner edits do not automatically replace anyone's lists.
 
 - **US Stocks**: non-test Nasdaq Trader listings outside the ETF, warrant, right and debt categories. Share classes and preferred stock symbols use Yahoo-compatible notation.
 - **US ETFs**: all non-test ETF-flagged listings in the two Nasdaq Trader directories.

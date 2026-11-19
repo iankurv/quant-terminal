@@ -149,7 +149,7 @@ test("only the configured installation owner inherits the old workspace", async 
   assert.equal(b.paper, undefined);
   assert.match(a.defaultWatchlistsVersion, /^[a-f0-9]{64}$/);
   assert.equal(b.defaultWatchlistsVersion, a.defaultWatchlistsVersion);
-  assert.deepEqual(own, legacy);
+  assert.deepEqual(own, { ...legacy, symbolNames: {}, defaultWatchlistsVersion: a.defaultWatchlistsVersion, watchlistsRevision: a.watchlistsRevision, activeWatchlist: "Owner's legacy list" });
   assert.equal(owner.profile.role, "admin");
   assert.equal(alice.profile.role, "user");
   for (const [user, imported] of [[alice, false], [bob, false], [owner, true]]) {
@@ -180,7 +180,7 @@ test("watchlists, favorites and concurrent state reads/writes remain private", a
 });
 
 test("a stale browser save preserves default stocks while retaining its personal additions and favorites", async () => {
-  const before = await json("/api/state", alice), bobBefore = await json("/api/state", bob);
+  const before = await json("/api/state", alice), bobBefore = await json("/api/state", bob), ownerBefore = await json("/api/state", owner);
   const response = await json("/api/state", alice, "PUT", {
     watchlists: { "Owner's legacy list": ["US:MSFT"], "Alice private addition": ["US:NVDA"] },
     symbolNames: { "US:MSFT": "Microsoft", "US:NVDA": "My NVIDIA" },
@@ -196,7 +196,7 @@ test("a stale browser save preserves default stocks while retaining its personal
   assert.equal(after.defaultWatchlistsVersion, before.defaultWatchlistsVersion);
   assert.equal(after.watchlistsRevision, before.watchlistsRevision);
   assert.deepEqual(await json("/api/state", bob), bobBefore);
-  assert.deepEqual(await json("/api/state", owner), legacy);
+  assert.deepEqual(await json("/api/state", owner), ownerBefore);
 });
 
 test("saved layout IDs confer no access across accounts", async () => {

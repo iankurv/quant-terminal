@@ -478,6 +478,11 @@ export class App {
       '<button data-act="edit" title="Edit selected drawing (Enter or double-click)"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/></svg></button>' +
       '<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' +
       '<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+    for (const button of bar.querySelectorAll("button")) {
+      button.setAttribute("aria-label", button.title);
+      button.removeAttribute("title");
+      button.querySelector("svg").setAttribute("aria-hidden", "true");
+    }
     bar.onclick = (e) => {
       const b = e.target.closest("button");
       if (!b) return;

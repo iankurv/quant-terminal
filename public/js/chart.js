@@ -248,8 +248,6 @@ export class ChartPane {
 
   openPriceScaleMenu(e) {
     this.scaleMenu?.hidePopover();
-    // Keep the browser's own right-click menu; Option/Alt opens the extra chart action.
-    if (!e.altKey) return;
     const index = this.chart.panes().findIndex((pane) => {
       const rect = pane.getHTMLElement()?.getBoundingClientRect();
       const width = pane.priceScale("right").width();

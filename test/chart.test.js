@@ -103,7 +103,7 @@ function chartFixture() {
 test("price-scale menu resets only the chosen pane and preserves scale mode and dates", () => {
   for (const [index, y] of [[0, 200], [1, 450]]) {
     const f = chartFixture();
-    assert.equal(f.click(770, y, true).prevented, true);
+    assert.equal(f.click(770, y).prevented, true);
     assert.equal(f.pane.app.active, f.pane);
     assert.equal(f.menu.open, true);
     assert.equal(f.button.focused, true);
@@ -117,26 +117,28 @@ test("price-scale menu resets only the chosen pane and preserves scale mode and 
 
 test("chart plot, time axis, separators and outside clicks keep their normal context menu", () => {
   for (const [x, y] of [[739, 200], [770, 99], [770, 400], [770, 550], [800, 200]]) {
-    const f = chartFixture();
-    assert.equal(f.click(x, y, true).prevented, false);
-    assert.equal(f.menu.open, false);
+    for (const altKey of [false, true]) {
+      const f = chartFixture();
+      assert.equal(f.click(x, y, altKey).prevented, false);
+      assert.equal(f.menu.open, false);
+    }
   }
 });
 
-test("ordinary right-click preserves the browser menu on every price scale", () => {
+test("ordinary right-click replaces the browser menu on every price scale without requiring a modifier", () => {
   for (const y of [200, 450]) {
     const f = chartFixture();
-    f.click(770, y, true);
-    assert.equal(f.menu.open, true);
-    assert.equal(f.click(770, y).prevented, false);
-    assert.equal(f.menu.open, false, "the chart menu is closed so it does not overlap the browser menu");
+    assert.equal(f.click(770, y).prevented, true);
+    assert.equal(f.menu.open, true, "only the chart menu is opened");
+    assert.equal(f.click(770, y, true).prevented, true);
+    assert.equal(f.menu.open, true, "Option/Alt remains optional");
     assert.deepEqual(f.states.map((s) => s.autoScale), [false, false]);
   }
 });
 
 test("scale menu stays on screen and safely closes if its indicator pane was removed", () => {
   const f = chartFixture();
-  f.click(790, 545, true);
+  f.click(790, 545);
   assert.deepEqual(f.menu.style, { left: "610px", top: "518px" });
   f.panes.pop();
   assert.doesNotThrow(() => f.button.onclick());

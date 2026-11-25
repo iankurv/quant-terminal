@@ -56,7 +56,7 @@ For hosted use, see the [deployment plan for 20–30 concurrent users](docs/depl
 
 To add a watchlist symbol, click **+ Add**, or type a name/ticker into the watchlist search box and press **Enter**. Choose a result from the same Symbol search used by the chart; its exchange is kept when it is saved.
 
-Normal right-click keeps the browser menu (Reload, Inspect and other browser actions). Hold **Option (⌥) on Mac**, or **Alt on Windows/Linux**, while right-clicking the price numbers and choose **Reset price scale** to fit the visible prices again. This keeps the current dates and also works on an indicator's scale.
+Hover over any drawing-toolbar icon to see its name, or Tab to an icon to show the same label. Right-click the vertical price numbers and choose **Reset price scale** to fit the visible prices again. No modifier key is required. This menu replaces the browser menu on price scales, keeps the current dates and also works on an indicator's scale. Right-clicks elsewhere keep the browser menu.
 
 **Settings → Candle countdown → Show/Hide** controls the timer beside the current price on minute and hour charts. It updates every second and waits at 00:00 when the price source has not supplied the next candle yet. It is hidden during replay.
 

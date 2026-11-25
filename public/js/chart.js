@@ -208,6 +208,22 @@ export class ChartPane {
       if (this.app.tool === "cursor") this.onClick(p);
     });
     this.chartEl.addEventListener("contextmenu", (e) => this.openPriceScaleMenu(e));
+    this.chartEl.addEventListener("pointerdown", (e) => this.onDrawingPointerDown(e), true);
+    this.chartEl.addEventListener("pointermove", (e) => this.onDrawingPointerMove(e), true);
+    this.chartEl.addEventListener("pointerup", (e) => this.onDrawingPointerUp(e), true);
+    this.chartEl.addEventListener("pointercancel", (e) => this.onDrawingPointerCancel(e), true);
+    this.chartEl.addEventListener("lostpointercapture", (e) => this.onDrawingPointerCancel(e));
+    this.chartEl.addEventListener("dblclick", (e) => {
+      if (this.app.tool !== "cursor") return;
+      const point = this.drawingEventPoint(e);
+      const hit = point && this.drawings.pick(point.x, point.y);
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.drawings.selected = hit.item;
+      this.drawings.update();
+      this.app.editSelectedDrawing(this);
+    }, true);
     // Lightweight Charts drops a second click that lands within 500ms of the first (it waits for a
     // double-click), so drawing tools read native clicks instead.
     this.chartEl.addEventListener("click", (e) => {
@@ -435,6 +451,7 @@ export class ChartPane {
 
   // ---------- data ----------
   async load({ keepView = false } = {}) {
+    if (this.drawingDrag) this.finishDrawingDrag(false);
     const token = (this.loadToken = {});
     this.stopLive();
     this.showMsg(`Loading ${ticker(this.cfg.symbol)}…`);
@@ -923,6 +940,87 @@ export class ChartPane {
   }
 
   // ---------- drawing tools ----------
+  drawingEventPoint(e, clamp = false) {
+    const rect = this.chartEl.getBoundingClientRect();
+    const width = this.chart.timeScale().width(), height = this.chart.panes()[0].getHeight();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (!clamp && (x < 0 || y < 0 || x > width || y > height)) return null;
+    return { x: Math.max(0, Math.min(width, x)), y: Math.max(0, Math.min(height, y)) };
+  }
+
+  onDrawingPointerDown(e) {
+    this.suppressDrawingClick = false;
+    if (this.drawingDrag || this.app.tool !== "cursor" || e.button !== 0 || e.isPrimary === false) return;
+    const point = this.drawingEventPoint(e);
+    const hit = point && this.drawings.pick(point.x, point.y);
+    if (!hit) return;
+    const points = hit.item.points.map((p) => ({ ...p }));
+    const coords = points.map((p) => ({ x: this.timeToX(p.time), y: this.main.priceToCoordinate(p.price) }));
+    if (coords.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return;
+    this.app.setActive(this);
+    this.drawings.selected = hit.item;
+    this.drawingDrag = {
+      ...hit, pointerId: e.pointerId, start: point, points, coords, symbol: this.cfg.symbol,
+      options: structuredClone({ handleScroll: this.chart.options().handleScroll, handleScale: this.chart.options().handleScale }),
+      cursor: this.chartEl.style.cursor,
+    };
+    this.suppressDrawingClick = true;
+    this.chartEl.setPointerCapture(e.pointerId);
+    this.chartEl.style.cursor = "grabbing";
+    this.chart.applyOptions({ handleScroll: false, handleScale: false });
+    this.drawings.update();
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  onDrawingPointerMove(e) {
+    const drag = this.drawingDrag;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (this.cfg.symbol !== drag.symbol || !this.drawings.items.includes(drag.item)) return this.finishDrawingDrag(false);
+    e.preventDefault();
+    e.stopPropagation();
+    const point = this.drawingEventPoint(e, true);
+    if (!point) return;
+    const dx = point.x - drag.start.x, dy = point.y - drag.start.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 2) return;
+    const points = drag.points.map((original, i) => {
+      if (drag.pointIndex != null && drag.pointIndex !== i || dx === 0 && dy === 0) return { ...original };
+      const p = { x: drag.coords[i].x + dx, y: drag.coords[i].y + dy };
+      const next = this.pointAt({ point: p, logical: this.chart.timeScale().coordinateToLogical(p.x), paneIndex: 0 });
+      return next && Number.isFinite(next.time) && Number.isFinite(next.price) ? { ...original, ...next } : null;
+    });
+    if (points.some((p) => !p)) return;
+    drag.moved = true;
+    // Saved state shares the old points array until commit; previews must not mutate it.
+    drag.item.points = points;
+    this.drawings.update();
+  }
+
+  onDrawingPointerUp(e) {
+    if (this.drawingDrag?.pointerId !== e.pointerId) return;
+    this.onDrawingPointerMove(e);
+    this.finishDrawingDrag();
+  }
+
+  onDrawingPointerCancel(e) {
+    if (this.drawingDrag?.pointerId === e.pointerId) this.finishDrawingDrag(false);
+  }
+
+  finishDrawingDrag(commit = true) {
+    const drag = this.drawingDrag;
+    if (!drag) return;
+    this.drawingDrag = null;
+    const changed = drag.item.points.some((p, i) => p.time !== drag.points[i].time || p.price !== drag.points[i].price);
+    const save = commit && drag.moved && changed && this.cfg.symbol === drag.symbol && this.drawings.items.includes(drag.item);
+    if (!save) drag.item.points = drag.points;
+    this.chart.applyOptions(drag.options);
+    this.chartEl.style.cursor = drag.cursor;
+    if (this.chartEl.hasPointerCapture(drag.pointerId)) this.chartEl.releasePointerCapture(drag.pointerId);
+    this.drawings.update();
+    if (save) this.app.saveDrawings(drag.symbol, this.drawings.items);
+  }
+
   pointAt(p) {
     if (p.paneIndex) return null; // drawings live on the price pane only
     if (!p.point || p.logical == null) return null;
@@ -962,8 +1060,8 @@ export class ChartPane {
       return;
     }
     if (tool === "cursor") {
-      if (!p.point) return;
-      this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);
+      if (!p.point || p.paneIndex || this.drawingDrag || this.suppressDrawingClick) return;
+      this.drawings.selected = this.drawings.pick(p.point.x, p.point.y)?.item || null;
       this.drawings.update();
       return;
     }
@@ -1002,6 +1100,7 @@ export class ChartPane {
   }
 
   deleteSelectedDrawing() {
+    this.finishDrawingDrag(false);
     const d = this.drawings;
     if (!d.selected) return false;
     d.items = d.items.filter((x) => x !== d.selected);
@@ -1012,6 +1111,7 @@ export class ChartPane {
   }
 
   clearDrawings() {
+    this.finishDrawingDrag(false);
     this.drawings.items = [];
     this.drawings.selected = null;
     this.drawings.temp = null;
@@ -1020,6 +1120,7 @@ export class ChartPane {
   }
 
   setInteractive(on) {
+    this.finishDrawingDrag(false);
     this.chart.applyOptions({ handleScroll: on, handleScale: on });
     if (on && this.drawings.temp) {
       this.drawings.temp = null;
@@ -1279,6 +1380,7 @@ export class ChartPane {
   }
 
   destroy() {
+    if (this.drawingDrag) this.finishDrawingDrag(false);
     this.destroyed = true;
     this.loadToken = null;
     this.stopLive();

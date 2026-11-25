@@ -475,6 +475,7 @@ export class App {
           `${i === 1 ? "<hr>" : ""}<button data-tool="${t.id}" title="${t.label}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`,
       ).join("") +
       '<hr><button data-act="alert" title="Alert when price crosses the selected line"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/></svg></button>' +
+      '<button data-act="edit" title="Edit selected drawing (Enter or double-click)"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/></svg></button>' +
       '<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' +
       '<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
     bar.onclick = (e) => {
@@ -483,6 +484,7 @@ export class App {
       if (b.dataset.tool)
         this.setTool(this.tool === b.dataset.tool ? "cursor" : b.dataset.tool);
       if (b.dataset.act === "alert") this.alertOnSelectedDrawing();
+      if (b.dataset.act === "edit") this.editSelectedDrawing();
       if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing())
         this.toast("Click a drawing first to select it.");
       if (
@@ -492,6 +494,74 @@ export class App {
         this.active.clearDrawings();
     };
     this.setTool("cursor");
+  }
+
+  editSelectedDrawing(pane = this.active) {
+    if (pane?.drawingDrag) pane.finishDrawingDrag(false);
+    const drawing = pane?.drawings.selected;
+    if (!drawing || !pane.drawings.items.includes(drawing)) {
+      this.toast("Click a drawing first to select it.");
+      return;
+    }
+    if (!Array.isArray(drawing.points) || !drawing.points.length || drawing.points.some((p) =>
+      !Number.isFinite(p.time) || !Number.isFinite(p.price) || !Number.isFinite(new Date(p.time * 1000).getTime()))) {
+      this.toast("This drawing has invalid coordinates.", "err");
+      return;
+    }
+    const symbol = pane.cfg.symbol, points = drawing.points.map((p) => ({ ...p }));
+    const color = /^#[0-9a-f]{6}$/i.test(drawing.color || "") ? drawing.color : drawing.type === "fib" ? "#787b86" : "#2962ff";
+    const label = TOOLS.find((tool) => tool.id === drawing.type)?.label || "Drawing";
+    const card = this.modal(`Edit ${label}`, `<form id="drawingEditForm" aria-label="Drawing settings">
+      <p class="hint-text">Drag the drawing to move it, or drag its round handles to adjust its points. Coordinates below use UTC.</p>
+      <div class="form-grid">${points.map((point, index) => `<label class="field">Point ${index + 1} time (UTC)<input data-drawing-time="${index}" type="datetime-local" step="any" required value="${esc(new Date(point.time * 1000).toISOString().slice(0, -1))}"></label><label class="field">Point ${index + 1} price<input data-drawing-price="${index}" type="number" step="any" required value="${esc(point.price)}"></label>`).join("")}
+      <label class="field">Color<input data-drawing-color type="color" value="${esc(color)}" required></label>
+      ${drawing.type === "long" || drawing.type === "short" ? `<label class="field">Reward / risk ratio<input data-drawing-rr type="number" step="any" min="0" required value="${esc(drawing.rr ?? 2)}"></label>` : ""}</div>
+      ${drawing.type === "text" ? `<label class="field">Note text<textarea data-drawing-text required>${esc(drawing.text || "")}</textarea></label>` : ""}
+      <p data-drawing-error class="hint-text" role="alert"></p></form>`,
+    { foot: '<button class="btn" type="button" data-drawing-cancel>Cancel</button><button class="btn primary" type="submit" form="drawingEditForm">Apply</button>' });
+    card.querySelector("[data-drawing-cancel]").onclick = () => this.closeModal();
+    const form = card.querySelector("#drawingEditForm"), error = card.querySelector("[data-drawing-error]");
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      if (!this.panes.includes(pane) || pane.cfg.symbol !== symbol || !pane.drawings.items.includes(drawing) || !Array.isArray(drawing.points) || drawing.points.length !== points.length) {
+        error.textContent = "This chart or drawing changed. Close this window and select it again.";
+        return;
+      }
+      if (!form.reportValidity()) return;
+      const next = points.map((point, index) => {
+        const time = Date.parse(`${card.querySelector(`[data-drawing-time="${index}"]`).value}Z`) / 1000;
+        const value = card.querySelector(`[data-drawing-price="${index}"]`).value.trim();
+        return { ...drawing.points[index], time: time === new Date(point.time * 1000).getTime() / 1000 ? point.time : time, price: value ? Number(value) : NaN };
+      });
+      if (next.some((point) => !Number.isFinite(point.time) || !Number.isFinite(point.price))) {
+        error.textContent = "Enter a valid time and price for every point.";
+        return;
+      }
+      const rrInput = card.querySelector("[data-drawing-rr]"), rr = rrInput ? Number(rrInput.value) : null;
+      if (rrInput && (!Number.isFinite(rr) || rr <= 0)) {
+        error.textContent = "Reward / risk ratio must be greater than zero.";
+        return;
+      }
+      const text = card.querySelector("[data-drawing-text]")?.value;
+      if (text !== undefined && !text.trim()) {
+        error.textContent = "Enter note text.";
+        return;
+      }
+      const nextColor = card.querySelector("[data-drawing-color]").value;
+      if (!/^#[0-9a-f]{6}$/i.test(nextColor)) {
+        error.textContent = "Choose a valid color.";
+        return;
+      }
+      drawing.points = next;
+      drawing.color = nextColor;
+      if (text !== undefined) drawing.text = text;
+      if (rrInput) drawing.rr = rr;
+      pane.drawings.update();
+      this.saveDrawings(symbol, pane.drawings.items);
+      this.closeModal();
+    };
+    card.querySelector('[data-drawing-time="0"]').focus();
   }
 
   setTool(tool) {
@@ -800,6 +870,10 @@ export class App {
       );
       if (e.key === "Escape") {
         if (!$("#modal").classList.contains("hidden")) return this.closeModal();
+        if (this.active?.drawingDrag) {
+          this.active.finishDrawingDrag(false);
+          return;
+        }
         if (this.tool !== "cursor") return this.setTool("cursor");
         if (this.active?.drawings.selected) {
           this.active.drawings.selected = null;
@@ -816,6 +890,11 @@ export class App {
         return;
       }
       if (!$("#modal").classList.contains("hidden")) return;
+      if (e.key === "Enter" && this.active?.drawings.selected) {
+        e.preventDefault();
+        this.editSelectedDrawing();
+        return;
+      }
       if (/^[a-z0-9^]$/i.test(e.key)) {
         e.preventDefault();
         this.openSymbolSearch(e.key.toUpperCase());

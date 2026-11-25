@@ -99,6 +99,7 @@ export class DrawingLayer {
     this.indicatorItems = [];
     this.temp = null;
     this.selected = null;
+    this.textWidths = new WeakMap();
     this._view = {
       zOrder: () => "top",
       renderer: () => ({
@@ -350,6 +351,7 @@ export class DrawingLayer {
       }
       case "text": {
         ctx.font = "13px -apple-system, Segoe UI, Roboto, sans-serif";
+        this.textWidths.set(d, ctx.measureText(d.text || "Note").width + 10);
         label(d.text || "Note", a.x, a.y, "left", d.color || COLORS.line);
         break;
       }
@@ -369,66 +371,82 @@ export class DrawingLayer {
     }
   }
 
-  // Nearest drawing within a few pixels of (x, y), for selecting.
-  hitTest(x, y) {
+  // Control points take precedence over bodies; generated indicator drawings stay read-only.
+  pick(x, y) {
     let best = null,
       bestD = 7;
-    const segDist = (p, q) => {
+    const segDist = (p, q, min = 0, max = 1) => {
       const dx = q.x - p.x,
         dy = q.y - p.y,
         l2 = dx * dx + dy * dy;
       const t = l2
-        ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / l2))
+        ? Math.max(min, Math.min(max, ((x - p.x) * dx + (y - p.y) * dy) / l2))
         : 0;
       return Math.hypot(x - (p.x + t * dx), y - (p.y + t * dy));
     };
-    for (const d of this.items) {
-      const pts = d.points.map((p) => ({
-        x: this.x(p.time),
-        y: this.y(p.price),
-      }));
-      if (pts.some((p) => p.x == null || p.y == null)) continue;
-      const [a, b] = pts;
+    const projected = [...this.items].reverse().map((item) => ({ item, pts: item.points.map((p) => ({ x: this.x(p.time), y: this.y(p.price) })) }));
+    for (const { item, pts } of projected) {
+      for (let i = 0; i < pts.length; i++) {
+        if (pts[i].x != null && pts[i].y != null && Math.hypot(x - pts[i].x, y - pts[i].y) < 8)
+          return { item, pointIndex: i };
+      }
+    }
+    const rectDist = (a, b) => {
+      if (x >= Math.min(a.x, b.x) && x <= Math.max(a.x, b.x) && y >= Math.min(a.y, b.y) && y <= Math.max(a.y, b.y)) return 0;
+      const c = { x: b.x, y: a.y }, d = { x: a.x, y: b.y };
+      return Math.min(segDist(a, c), segDist(c, b), segDist(b, d), segDist(d, a));
+    };
+    for (const { item: d, pts } of projected) {
+      const [a, b, c] = pts;
+      if (!a) continue;
       let dist = Infinity;
-      if (d.type === "hline") dist = Math.abs(y - a.y);
+      if (d.type === "hline" && a.y != null) dist = Math.abs(y - a.y);
       else if (d.type === "hray")
-        dist = x >= a.x - 4 ? Math.abs(y - a.y) : Infinity;
-      else if (d.type === "vline") dist = Math.abs(x - a.x);
+        dist = a.x != null && a.y != null && x >= a.x - 4 ? Math.abs(y - a.y) : Infinity;
+      else if (d.type === "vline" && a.x != null) dist = Math.abs(x - a.x);
+      else if (pts.some((p) => p.x == null || p.y == null)) continue;
       else if (d.type === "text")
         dist =
-          x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
+          x >= a.x - 4 && x <= a.x + (this.textWidths.get(d) || (d.text || "Note").length * 8 + 10) && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
-      else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
-        const inside =
-          x >= Math.min(a.x, b.x) - 4 &&
-          x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
-          y >= Math.min(a.y, b.y) - 40 &&
-          y <= Math.max(a.y, b.y) + 40;
-        dist = inside ? 3 : Infinity;
+      else if (["rect", "measure"].includes(d.type) && b) dist = rectDist(a, b);
+      else if (["long", "short"].includes(d.type) && b) {
+        const dir = d.type === "long" ? 1 : -1;
+        const risk = Math.abs(d.points[0].price - d.points[1].price) || d.points[0].price * 0.01;
+        const stop = this.y(d.points[0].price - dir * risk), target = this.y(d.points[0].price + dir * risk * (d.rr || 2));
+        if (stop != null && target != null) {
+          const left = Math.min(a.x, b.x);
+          dist = rectDist({ x: left, y: stop }, { x: left + Math.max(Math.abs(b.x - a.x), 40), y: target });
+        }
+      } else if (d.type === "fib" && b) {
+        dist = segDist(a, b);
+        for (const level of FIB_LEVELS) {
+          const fy = this.y(d.points[1].price + (d.points[0].price - d.points[1].price) * level);
+          if (fy != null) dist = Math.min(dist, segDist({ x: a.x, y: fy }, { x: b.x, y: fy }));
+        }
       } else if (b) {
-        const far = (p, q, both) => {
-          const dx = q.x - p.x,
-            dy = q.y - p.y,
-            len = Math.hypot(dx, dy) || 1;
-          return [
-            both ? { x: p.x - (dx / len) * 1e5, y: p.y - (dy / len) * 1e5 } : p,
-            { x: p.x + (dx / len) * 1e5, y: p.y + (dy / len) * 1e5 },
-          ];
-        };
-        const [p, q] =
-          d.type === "ray"
-            ? far(a, b, false)
-            : d.type === "extended"
-              ? far(a, b, true)
-              : [a, b];
-        dist = segDist(p, q);
+        dist = segDist(a, b, d.type === "extended" ? -Infinity : 0, ["ray", "extended"].includes(d.type) ? Infinity : 1);
+        if (d.type === "channel" && c) {
+          const off = c.y - (a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x || 1));
+          dist = Math.min(dist, segDist({ x: a.x, y: a.y + off }, { x: b.x, y: b.y + off }));
+          if (x >= Math.min(a.x, b.x) && x <= Math.max(a.x, b.x)) {
+            const baseline = a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x || 1);
+            if (y >= Math.min(baseline, baseline + off) && y <= Math.max(baseline, baseline + off)) dist = 0;
+          }
+        }
       }
       if (dist < bestD) {
         bestD = dist;
-        best = d;
+        best = { item: d, pointIndex: null };
       }
     }
     return best;
+  }
+
+  hitTest(x, y) {
+    if (this.pane.app?.tool && this.pane.app.tool !== "cursor") return null;
+    const hit = this.pick(x, y);
+    return hit ? { externalId: hit.item.id, zOrder: "top", cursorStyle: this.pane.drawingDrag ? "grabbing" : hit.pointIndex == null ? "move" : "grab" } : null;
   }
 }

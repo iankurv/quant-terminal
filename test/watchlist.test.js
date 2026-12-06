@@ -241,6 +241,50 @@ test("sector names are displayed and searchable without knowing Yahoo's index co
   assert.ok(!html.includes("^CNXMEDIA"));
 });
 
+test("US and USA fund lists show both the ticker and the searchable fund description", (t) => {
+  const f = fixture(t);
+  f.app.state.symbolNames = { "US:XLK": "Technology Select Sector SPDR Fund", "US:XLF": "Financial Select Sector SPDR Fund" };
+  f.app.setSymbol = (symbol) => { f.app.active.cfg.symbol = symbol; };
+  for (const name of ["US Sectors", "US ETFs", "USA Sectors", "usa etfs"]) {
+    f.app.state.watchlists[name] = ["US:XLK", "US:XLF"];
+    f.elements.get("#wlSel").onchange({ target: { value: name } });
+    const html = f.elements.get("#wlRows").innerHTML;
+    assert.match(html, /aria-current="false">XLK <span class="ex">US<\/span><\/button>/);
+    assert.match(html, /<span class="wl-description">Technology Select Sector SPDR Fund<\/span>/);
+    assert.match(html, /Show XLK — Technology Select Sector SPDR Fund chart/);
+    assert.match(html, /title="XLK — Technology Select Sector SPDR Fund \(US:XLK\)"/);
+    f.elements.get("#wlFilter").oninput({ target: { value: "financial" } });
+    assert.deepEqual(visibleSymbols(f), ["US:XLF"]);
+    f.elements.get("#wlStockNext").onclick();
+    assert.equal(f.app.active.cfg.symbol, "US:XLF");
+  }
+});
+
+test("clicking a fund description selects its chart through the watchlist row", (t) => {
+  const f = fixture(t);
+  f.app.state.watchlists["US ETFs"] = ["US:XLK"];
+  f.app.state.symbolNames = { "US:XLK": "Technology Select Sector SPDR Fund" };
+  f.app.setSymbol = (symbol) => { f.app.active.cfg.symbol = symbol; };
+  f.elements.get("#wlSel").onchange({ target: { value: "US ETFs" } });
+  const row = { dataset: { sym: "US:XLK" } };
+  f.elements.get("#wlRows").onclick({ target: { closest: (selector) => selector === ".wl-row" ? row : null } });
+  assert.equal(f.app.active.cfg.symbol, "US:XLK");
+});
+
+test("fund descriptions are escaped and missing or ticker-only names keep a usable symbol row", (t) => {
+  const f = fixture(t), name = "US ETFs";
+  f.app.state.watchlists[name] = ["US:XLK", "US:SPY", "US:QQQ", "US:VTI", "US:DIA"];
+  f.app.state.symbolNames = { "US:XLK": '<img src=x onerror="alert(1)"> & Technology', "US:QQQ": "qqq", "US:VTI": "  ", "US:DIA": "US:DIA" };
+  f.elements.get("#wlSel").onchange({ target: { value: name } });
+  const html = f.elements.get("#wlRows").innerHTML;
+  assert.match(html, /<span class="wl-description">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt; &amp; Technology<\/span>/);
+  assert.doesNotMatch(html, /<img/);
+  assert.equal((html.match(/class="wl-description"/g) || []).length, 1);
+  for (const symbol of ["SPY", "QQQ", "VTI", "DIA"]) assert.match(html, new RegExp(`>${symbol} <span class="ex">US<\\/span>`));
+  assert.match(html, /Show VTI chart/);
+  assert.deepEqual(visibleSymbols(f), f.app.state.watchlists[name]);
+});
+
 test("starring a stock or index jumps from a later page to the first page without changing the chart", (t) => {
   const f = fixture(t);
   const symbols = Array.from({ length: 80 }, (_, i) => `US:STOCK${i}`);

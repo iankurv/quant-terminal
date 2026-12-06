@@ -415,6 +415,7 @@ export function initPanels(app) {
   function drawRows() {
     const box = $("#wlRows");
     if (!box) return;
+    const showFundNames = /^(?:US|USA)\s+(?:Sectors|ETFs)$/i.test(app.state.activeWatchlist?.trim() || "");
     const cur = app.active?.cfg.symbol;
     const { matches, visible, start, end, lastPage, favorites } = wlPageSymbols();
     const focusedRow = document.activeElement?.closest?.("#wlRows .wl-row");
@@ -433,9 +434,13 @@ export function initPanels(app) {
         .map((s) => {
           const q = quotes[s] || {};
           const live = app.prices[s] ?? q.price;
-          const label = app.state.symbolNames?.[s] || ticker(s);
+          const savedName = app.state.symbolNames?.[s];
+          const label = showFundNames ? typeof savedName === "string" && savedName.trim() || ticker(s) : savedName || ticker(s);
+          const description = showFundNames && label.toUpperCase() !== ticker(s).toUpperCase() && label.toUpperCase() !== s.toUpperCase() ? label : "";
+          const identity = description ? `${ticker(s)} — ${description}` : label;
+          const symbolHtml = showFundNames ? `${esc(ticker(s))} <span class="ex">${esc(exchange(s))}</span>` : `${esc(label)} <span class="ex">${esc(exchange(s))}</span>`;
           const favorite = favorites.has(s);
-          return `<div class="wl-row ${s === cur ? "current" : ""}" role="listitem" data-sym="${esc(s)}"><button class="wl-favorite ${favorite ? "starred" : ""}" title="${favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${favorite ? "Unfavorite" : "Favorite"} ${esc(label)}" aria-pressed="${favorite}">${favorite ? "★" : "☆"}</button><button class="sym wl-select" title="${esc(label)} (${esc(s)})" aria-label="Show ${esc(label)} chart" aria-current="${s === cur}">${esc(label)} <span class="ex">${esc(exchange(s))}</span></button><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove" aria-label="Remove ${esc(label)} from watchlist"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+          return `<div class="wl-row ${s === cur ? "current" : ""}${description ? " has-description" : ""}" role="listitem" data-sym="${esc(s)}"><button class="wl-favorite ${favorite ? "starred" : ""}" title="${favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${favorite ? "Unfavorite" : "Favorite"} ${esc(identity)}" aria-pressed="${favorite}">${favorite ? "★" : "☆"}</button><button class="sym wl-select" title="${esc(identity)} (${esc(s)})" aria-label="Show ${esc(identity)} chart" aria-current="${s === cur}">${symbolHtml}</button><span class="px">${fmtPrice(live)}</span><span class="chg ${q.changePct >= 0 ? "up" : "down"}">${fmtPct(q.changePct)}</span><button class="x" title="Remove" aria-label="Remove ${esc(identity)} from watchlist"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${description ? `<span class="wl-description">${esc(description)}</span>` : ""}</div>`;
         })
         .join("") ||
       `<div class="pad hint-text">${wlFilter ? "No symbols match this filter." : "Empty list. Add a symbol above."}</div>`;
